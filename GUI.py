@@ -1,0 +1,224 @@
+import tkinter as tk
+from tkinter import scrolledtext
+from PIL import Image, ImageTk
+import tensorflow as tf
+import numpy as np
+from Map_word_id import word_ip_map
+
+# ===================== 1. TensorFlow 模型部分（原代码不变） =====================
+batch_size = 1
+sequence_length = 30
+num_encoder_symbols = 2004
+num_decoder_symbols = 2004
+embedding_size = 256
+hidden_size = 256
+num_layers = 2
+
+tf.reset_default_graph()
+
+encoder_inputs = tf.placeholder(dtype=tf.int32, shape=[batch_size, sequence_length])
+decoder_inputs = tf.placeholder(dtype=tf.int32, shape=[batch_size, sequence_length])
+targets = tf.placeholder(dtype=tf.int32, shape=[batch_size, sequence_length])
+weights = tf.placeholder(dtype=tf.float32, shape=[batch_size, sequence_length])
+
+cell = tf.nn.rnn_cell.BasicLSTMCell(hidden_size)
+cell = tf.nn.rnn_cell.MultiRNNCell([cell] * num_layers)
+
+results, states = tf.contrib.legacy_seq2seq.embedding_rnn_seq2seq(
+    tf.unstack(encoder_inputs, axis=1),
+    tf.unstack(decoder_inputs, axis=1),
+    cell,
+    num_encoder_symbols,
+    num_decoder_symbols,
+    embedding_size,
+    feed_previous=True
+)
+
+logits = tf.stack(results, axis=1)
+preb = tf.argmax(logits, axis=2)
+
+saver = tf.train.Saver()
+
+map = word_ip_map()
+sess = tf.Session()
+model_file = tf.train.latest_checkpoint('./model/')
+saver.restore(sess, model_file)
+
+def predict_answer(sen_list):
+    ids = map.sentence2ids(sen_list)
+    encoder_input = ids + [3] * (sequence_length - len(ids))
+    encoder_input = np.array([np.asarray(encoder_input)])
+    decoder_input = np.zeros([1, sequence_length])
+
+    preb_value = sess.run(preb, feed_dict={
+        encoder_inputs: encoder_input,
+        decoder_inputs: decoder_input
+    })
+    preb1 = [x for x in preb_value[0] if x != 3]
+    preb_sentence = map.ids2sentence(preb1)
+    return " ".join(preb_sentence)
+
+# ===================== 2. 修复版UI（核心：固定布局+滚动对话框） =====================
+win = tk.Tk()
+win.title('圣光耗子对话系统')
+win.geometry('420x650+700+50')  # 微调高度
+win.configure(bg='#121212')
+win.resizable(False, False)
+
+count = 0
+
+# ---------------------- 绑定函数 ----------------------
+def send_question():
+    """发送问题，新增到对话框，永不挤压界面"""
+    text = entry.get().strip()
+    if not text:
+        return
+    # 1. 用户问题写入对话框
+    chat_box.config(state=tk.NORMAL)
+    chat_box.insert(tk.END, f"你：{text}\n", "user")
+    chat_box.config(state=tk.DISABLED)
+    # 2. 调用AI预测
+    try:
+        sen_list = text.split()
+        answer = predict_answer(sen_list)
+        # 3. AI回答写入对话框
+        chat_box.config(state=tk.NORMAL)
+        chat_box.insert(tk.END, f"迪莫：{answer}\n\n", "ai")
+        chat_box.see(tk.END)  # 自动滚动到底部
+        chat_box.config(state=tk.DISABLED)
+    except Exception as e:
+        chat_box.config(state=tk.NORMAL)
+        chat_box.insert(tk.END, f"错误：{str(e)}\n\n", "error")
+        chat_box.config(state=tk.DISABLED)
+    # 清空输入框
+    entry.delete(0, tk.END)
+
+def aa():
+    global count
+    count += 1
+    print('点击次数为：' + str(count))
+
+# ---------------------- 暗黑样式 ----------------------
+FONT_TITLE = ('微软雅黑', 20, 'bold')
+FONT_BTN = ('微软雅黑', 14, 'bold')
+FONT_ENTRY = ('微软雅黑', 12)
+BG_MAIN = '#121212'
+BG_FRAME = '#1E1E1E'
+BG_BTN = '#363636'
+BG_BTN_ACTIVE = '#505050'
+BG_LABEL = '#2A2A2A'
+FG_MAIN = '#FFFFFF'
+FG_USER = '#4ECDC4'  # 用户文字青色
+FG_AI = '#FFD166'    # AI文字黄色
+FG_ERROR = '#FF4444' # 错误红色
+BORDER_COLOR = '#404040'
+
+# ---------------------- 1. 标题（固定顶部） ----------------------
+title_lab = tk.Label(
+    win,
+    text='圣光耗子对话系统',
+    font=FONT_TITLE,
+    bg=BG_LABEL,
+    fg=FG_MAIN,
+    padx=20,
+    pady=10,
+    relief=tk.FLAT,
+    bd=0
+)
+title_lab.pack(pady=10, padx=20, fill=tk.X)
+
+# ---------------------- 2. 核心：滚动对话框（固定高度，不会挤压） ----------------------
+chat_box = scrolledtext.ScrolledText(
+    win,
+    width=45,
+    height=15,  # 固定高度！关键修复！
+    bg=BG_FRAME,
+    fg=FG_MAIN,
+    font=FONT_ENTRY,
+    relief=tk.SOLID,
+    bd=1,
+    highlightcolor=BORDER_COLOR
+)
+chat_box.pack(pady=5, padx=20)
+# 设置文字颜色标签
+chat_box.tag_config("user", foreground=FG_USER)
+chat_box.tag_config("ai", foreground=FG_AI)
+chat_box.tag_config("error", foreground=FG_ERROR)
+chat_box.config(state=tk.DISABLED)  # 初始只读
+
+# ---------------------- 3. 图片（可选，不影响布局） ----------------------
+try:
+    photo = Image.open('22.jpg')
+    photo = photo.resize((80, 80), Image.Resampling.LANCZOS)
+    img = ImageTk.PhotoImage(photo)
+
+    photo1 = Image.open('2.jpg')
+    photo1 = photo1.resize((120, 120), Image.Resampling.LANCZOS)
+    img1 = ImageTk.PhotoImage(photo1)
+
+    lab1 = tk.Label(win, image=img1, bg=BG_MAIN, bd=1)
+    lab1.pack(pady=5)
+except:
+    lab1 = tk.Label(win, text="", bg=BG_MAIN)
+    lab1.pack()
+
+# ---------------------- 4. 按钮区（固定底部上方，永不消失） ----------------------
+but_frame = tk.Frame(win, bg=BG_MAIN)
+but_frame.pack(pady=5)
+
+# 发送按钮
+but = tk.Button(
+    but_frame,
+    text='发送问题',
+    font=FONT_BTN,
+    fg=FG_MAIN,
+    bg=BG_BTN,
+    width=12,
+    height=2,
+    command=send_question,
+    relief=tk.FLAT,
+    bd=0,
+    activebackground=BG_BTN_ACTIVE,
+    cursor='hand2'
+)
+but.grid(row=0, column=0, padx=5)
+
+# 计数按钮
+but1 = tk.Button(
+    but_frame,
+    text='计数',
+    image=img if 'img' in locals() else None,
+    compound='right',
+    font=FONT_BTN,
+    fg=FG_MAIN,
+    bg=BG_BTN,
+    width=8,
+    height=2,
+    command=aa,
+    relief=tk.FLAT,
+    bd=0,
+    activebackground=BG_BTN_ACTIVE,
+    cursor='hand2'
+)
+but1.grid(row=0, column=1, padx=5)
+
+# ---------------------- 5. 输入框（最底部，永久可见） ----------------------
+entry = tk.Entry(
+    win,
+    font=FONT_ENTRY,
+    width=35,
+    bg=BG_FRAME,
+    fg=FG_MAIN,
+    insertbackground=FG_MAIN,
+    relief=tk.SOLID,
+    bd=1,
+    highlightcolor=BORDER_COLOR
+)
+entry.pack(pady=10, padx=20)
+entry.focus()
+
+# 回车直接发送
+win.bind('<Return>', lambda e: send_question())
+
+win.mainloop()
+sess.close()
